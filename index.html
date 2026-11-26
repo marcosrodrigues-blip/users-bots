@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blip WS — Extrator Genérico por Contrato</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 920px;
+      margin: 28px auto;
+      padding: 0 16px;
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin: 0 0 6px;
+    }
+    .subtitle {
+      font-size: 0.88rem;
+      color: #94a3b8;
+      margin-bottom: 18px;
+    }
+    label {
+      display: block;
+      font-size: 0.88rem;
+      margin: 12px 0 6px;
+      color: #cbd5e1;
+      font-weight: 500;
+    }
+    input, textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.84rem;
+    }
+    input:focus, textarea:focus {
+      outline: none;
+      border-color: #3b82f6;
+    }
+    textarea.jwt {
+      min-height: 92px;
+    }
+    textarea.bots {
+      min-height: 95px;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .hint {
+      font-size: 0.78rem;
+      color: #64748b;
+      margin-top: 4px;
+    }
+    .check-row {
+      margin-top: 12px;
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 0.85rem;
+      color: #cbd5e1;
+    }
+    .check-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      cursor: pointer;
+      font-weight: 400;
+    }
+    .check-row input[type="checkbox"] {
+      width: auto;
+      margin: 0;
+    }
+    .actions {
+      margin-top: 16px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    button {
+      background: #3b82f6;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 10px 18px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #2563eb;
+    }
+    button:disabled {
+      background: #475569;
+      cursor: not-allowed;
+    }
+    #statusText {
+      font-size: 0.85rem;
+      color: #93c5fd;
+    }
+    pre {
+      margin-top: 18px;
+      background: #020617;
+      border: 1px solid #1e293b;
+      border-radius: 6px;
+      padding: 12px;
+      max-height: 320px;
+      overflow: auto;
+      font-size: 0.8rem;
+      line-height: 1.45;
+    }
+    @media (max-width: 680px) {
+      .row {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <h1>Extrator Genérico de Usuários/Contas por Contrato (Blip WS)</h1>
+  <p class="subtitle">
+    Informe o ID do contrato, o token JWT e o e-mail para conectar em <code>wss://&lt;contrato&gt;.ws.blip.ai/</code>,
+    listar os bots e exportar a planilha de usuários.
+  </p>
+
+  <div class="row">
+    <div>
+      <label for="tenantInput">ID do contrato (tenant)</label>
+      <input id="tenantInput" placeholder="Ex.: smartlabcda ou valuesign" />
+    </div>
+    <div>
+      <label for="emailInput">E-mail do usuário</label>
+      <input id="emailInput" placeholder="Ex.: marcos.rodrigues@blip.ai" />
+    </div>
+  </div>
+
+  <label for="wsUrlInput">WebSocket URL (gerada automaticamente pelo contrato)</label>
+  <input id="wsUrlInput" placeholder="wss://IDCONTRATO.ws.blip.ai/" />
+  <div class="hint" id="wsHint">Digite o ID do contrato para montar a URL do WebSocket.</div>
+
+  <label for="jwtInput">Token JWT</label>
+  <textarea id="jwtInput" class="jwt" placeholder="Cole aqui o token JWT..."></textarea>
+
+  <div class="check-row">
+    <label>
+      <input type="checkbox" id="fetchTenantBotsCheck" checked />
+      Buscar todos os bots do contrato automaticamente
+    </label>
+    <label>
+      <input type="checkbox" id="onlyPermCheck" />
+      Apenas bots com <code>hasPermission: true</code>
+    </label>
+  </div>
+
+  <label for="manualBotsInput">IDs extras ou manuais de bots (opcional se buscar do contrato)</label>
+  <textarea
+    id="manualBotsInput"
+    class="bots"
+    placeholder="Um por linha ou separados por vírgula. Ex.:&#10;roteadorrcs1&#10;outrobot@msging.net"
+  ></textarea>
+  <div class="hint">Se não tiver "@", o sufixo <code>@msging.net</code> é adicionado automaticamente.</div>
+
+  <div class="actions">
+    <button id="runBtn">Executar e Baixar Planilha (.csv)</button>
+    <span id="statusText"></span>
+  </div>
+
+  <pre id="log"></pre>
+
+  <script>
+    const tenantInput = document.getElementById("tenantInput");
+    const emailInput = document.getElementById("emailInput");
+    const wsUrlInput = document.getElementById("wsUrlInput");
+    const wsHint = document.getElementById("wsHint");
+    const jwtInput = document.getElementById("jwtInput");
+    const fetchTenantBotsCheck = document.getElementById("fetchTenantBotsCheck");
+    const onlyPermCheck = document.getElementById("onlyPermCheck");
+    const manualBotsInput = document.getElementById("manualBotsInput");
+    const runBtn = document.getElementById("runBtn");
+    const statusText = document.getElementById("statusText");
+    const logEl = document.getElementById("log");
+
+    let wsUrlManuallyEdited = false;
+
+    function buildWsUrl(tenant) {
+      const clean = tenant.trim();
+      return clean ? `wss://${clean}.ws.blip.ai/` : "";
+    }
+
+    tenantInput.addEventListener("input", () => {
+      const generated = buildWsUrl(tenantInput.value);
+      if (!wsUrlManuallyEdited) {
+        wsUrlInput.value = generated;
+      }
+      wsHint.textContent = generated
+        ? `URL gerada: ${generated}`
+        : "Digite o ID do contrato para montar a URL do WebSocket.";
+    });
+
+    wsUrlInput.addEventListener("input", () => {
+      wsUrlManuallyEdited = wsUrlInput.value.trim() !== buildWsUrl(tenantInput.value);
+    });
+
+    function log(msg) {
+      logEl.textContent += msg + "\n";
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function normalizeBot(rawItem) {
+      const cleaned = rawItem.trim();
+      if (!cleaned) return null;
+      const identity = cleaned.includes("@") ? cleaned : `${cleaned}@msging.net`;
+      const shortName = identity.includes("@") ? identity.split("@")[0] : identity;
+      return { shortName, identity, name: "" };
+    }
+
+    function parseManualBots(raw) {
+      return raw
+        .split(/[\n,;]+/)
+        .map(normalizeBot)
+        .filter(Boolean);
+    }
+
+    function csvEscape(val) {
+      const str = val === null || val === undefined ? "" : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+
+    function downloadCsv(rows, filename) {
+      const headers = [
+        "tenant",
+        "botShortName",
+        "botIdentity",
+        "fullName",
+        "email",
+        "identity",
+        "culture",
+        "timeZoneName",
+        "source",
+        "photoUri"
+      ];
+      const lines = [
+        headers.map(csvEscape).join(";"),
+        ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(";"))
+      ];
+      const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+        type: "text/csv;charset=utf-8;"
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function runGenericExtraction({
+      tenant,
+      userEmail,
+      wsUrl,
+      jwtToken,
+      fetchTenantBots,
+      onlyWithPermission,
+      manualBots
+    }) {
+      return new Promise((resolve, reject) => {
+        const fromPortal = `${encodeURIComponent(userEmail)}@blip.ai/portal`;
+        const ws = new WebSocket(wsUrl, ["lime"]);
+
+        let presenceId = null;
+        let tenantAppsReqId = null;
+        let botQueue = [];
+        let botIndex = 0;
+        const pendingUsersById = new Map();
+        const allUserRows = [];
+        let finished = false;
+
+        // Paginação de applications do contrato (caso total > items.length)
+        const pageSize = 100;
+        let skip = 0;
+        let accumulatedApps = [];
+
+        function requestTenantAppsPage() {
+          tenantAppsReqId = crypto.randomUUID();
+          const uri = `/tenants/${encodeURIComponent(tenant)}/applications?$skip=${skip}&$take=${pageSize}`;
+          log(`[GET] Applications do contrato (${uri})...`);
+          ws.send(
+            JSON.stringify({
+              id: tenantAppsReqId,
+              to: "postmaster@portal.blip.ai",
+              method: "get",
+              uri,
+              metadata: {
+                "blip_portal.email": userEmail
+              }
+            })
+          );
+        }
+
+        function buildBotQueueFromApps(apps) {
+          const map = new Map();
+
+          for (const app of apps) {
+            if (!app.shortName) continue;
+            if (onlyWithPermission && app.hasPermission !== true) continue;
+            const identity = `${app.shortName}@msging.net`;
+            if (!map.has(identity)) {
+              map.set(identity, {
+                shortName: app.shortName,
+                identity,
+                name: app.name ?? ""
+              });
+            }
+          }
+
+          for (const mBot of manualBots) {
+            if (!map.has(mBot.identity)) {
+              map.set(mBot.identity, mBot);
+            }
+          }
+
+          return [...map.values()];
+        }
+
+        function startUsersQueue() {
+          botQueue = buildBotQueueFromApps(accumulatedApps);
+          log(`[OK] Total de bots na fila: ${botQueue.length}`);
+          requestNextBotUsers();
+        }
+
+        function requestNextBotUsers() {
+          if (botIndex >= botQueue.length) {
+            finished = true;
+            log(`[CONCLUÍDO] ${botQueue.length} bot(s) consultado(s) | ${allUserRows.length} linha(s) de usuário(s).`);
+            ws.close(1000, "done");
+            resolve(allUserRows);
+            return;
+          }
+
+          const bot = botQueue[botIndex++];
+          const reqId = crypto.randomUUID();
+          pendingUsersById.set(reqId, bot);
+
+          statusText.textContent = `Bot ${botIndex}/${botQueue.length}: ${bot.identity}`;
+          log(`[${botIndex}/${botQueue.length}] Consultando usuários de ${bot.identity}...`);
+
+          ws.send(
+            JSON.stringify({
+              id: reqId,
+              to: "postmaster@portal.blip.ai",
+              method: "get",
+              uri: `/applications/${encodeURIComponent(bot.identity)}/users/accounts?orderByUserIdentity=true&fetchAll=true`,
+              metadata: {
+                "blip_portal.email": userEmail
+              }
+            })
+          );
+        }
+
+        ws.addEventListener("open", () => {
+          log(`[1] Conectado em ${wsUrl}. Enviando state: new...`);
+          ws.send(JSON.stringify({ state: "new" }));
+        });
+
+        ws.addEventListener("message", (event) => {
+          let msg;
+          try {
+            msg = JSON.parse(event.data.toString());
+          } catch {
+            return;
+          }
+
+          if (msg.state === "authenticating" && msg.id) {
+            log("[2] Autenticando...");
+            ws.send(
+              JSON.stringify({
+                id: msg.id,
+                state: "authenticating",
+                from: fromPortal,
+                scheme: "external",
+                authentication: {
+                  scheme: "external",
+                  token: jwtToken,
+                  issuer: "azure.blip.ai"
+                }
+              })
+            );
+            return;
+          }
+
+          if (msg.state === "established") {
+            presenceId = crypto.randomUUID();
+            log("[3] Sessão established. Setando /presence...");
+            ws.send(
+              JSON.stringify({
+                id: presenceId,
+                method: "set",
+                uri: "/presence",
+                type: "application/vnd.lime.presence+json",
+                resource: {
+                  status: "available",
+                  routingRule: "identity"
+                }
+              })
+            );
+            return;
+          }
+
+          if (msg.id === presenceId && msg.method === "set") {
+            if (msg.status === "success") {
+              log("[4] Presence OK.");
+              if (fetchTenantBots) {
+                requestTenantAppsPage();
+              } else {
+                startUsersQueue();
+              }
+            } else {
+              reject(new Error("Falha ao setar /presence: " + JSON.stringify(msg)));
+              ws.close(1000, "presence_error");
+            }
+            return;
+          }
+
+          if (msg.id === tenantAppsReqId && msg.method === "get") {
+            if (msg.status !== "success") {
+              reject(new Error("Falha ao buscar bots do contrato: " + JSON.stringify(msg)));
+              ws.close(1000, "apps_error");
+              return;
+            }
+
+            const items = Array.isArray(msg.resource?.items) ? msg.resource.items : [];
+            const reportedTotal = typeof msg.resource?.total === "number" ? msg.resource.total : null;
+            accumulatedApps = accumulatedApps.concat(items);
+            skip += items.length;
+
+            log(
+              `   -> Recebidos ${items.length} item(ns) (acumulado: ${accumulatedApps.length}${reportedTotal !== null ? ` / total: ${reportedTotal}` : ""})`
+            );
+
+            if (items.length > 0 && reportedTotal !== null && accumulatedApps.length < reportedTotal) {
+              requestTenantAppsPage();
+            } else {
+              startUsersQueue();
+            }
+            return;
+          }
+
+          if (msg.method === "get" && pendingUsersById.has(msg.id)) {
+            const bot = pendingUsersById.get(msg.id);
+            pendingUsersById.delete(msg.id);
+
+            if (msg.status === "success" && Array.isArray(msg.resource?.items)) {
+              log(`   -> ${bot.identity}: ${msg.resource.items.length} usuário(s)`);
+              for (const item of msg.resource.items) {
+                allUserRows.push({
+                  tenant,
+                  botShortName: bot.shortName,
+                  botIdentity: bot.identity,
+                  fullName: item.fullName ?? "",
+                  email: item.email ?? "",
+                  identity: item.identity ?? "",
+                  culture: item.culture ?? "",
+                  timeZoneName: item.timeZoneName ?? "",
+                  source: item.source ?? "",
+                  photoUri: item.photoUri ?? ""
+                });
+              }
+            } else {
+              log(
+                `   -> [AVISO] Falha em ${bot.identity}: ${msg.reason?.description || JSON.stringify(msg.reason || msg)}`
+              );
+            }
+
+            requestNextBotUsers();
+            return;
+          }
+
+          if (msg.state === "failed") {
+            reject(new Error("Falha na autenticação/sessão: " + JSON.stringify(msg)));
+          }
+        });
+
+        ws.addEventListener("close", (ev) => {
+          log(`[X] Conexão encerrada (${ev.code}).`);
+          if (!finished) {
+            reject(new Error(`Conexão fechada antes de concluir (código ${ev.code}).`));
+          }
+        });
+
+        ws.addEventListener("error", () => {
+          reject(new Error("Erro de rede ou WebSocket."));
+        });
+      });
+    }
+
+    runBtn.addEventListener("click", async () => {
+      logEl.textContent = "";
+
+      const tenant = tenantInput.value.trim();
+      const userEmail = emailInput.value.trim();
+      const jwtToken = jwtInput.value.trim();
+      const wsUrl = wsUrlInput.value.trim() || buildWsUrl(tenant);
+      const fetchTenantBots = fetchTenantBotsCheck.checked;
+      const onlyWithPermission = onlyPermCheck.checked;
+      const manualBots = parseManualBots(manualBotsInput.value);
+
+      if (!tenant) {
+        alert("Informe o ID do contrato (tenant).");
+        return;
+      }
+      if (!userEmail) {
+        alert("Informe o e-mail do usuário.");
+        return;
+      }
+      if (!jwtToken) {
+        alert("Cole o token JWT.");
+        return;
+      }
+      if (!wsUrl) {
+        alert("Não foi possível determinar a URL do WebSocket.");
+        return;
+      }
+      if (!fetchTenantBots && manualBots.length === 0) {
+        alert("Marque para buscar bots do contrato ou informe ao menos um ID de bot.");
+        return;
+      }
+
+      runBtn.disabled = true;
+      statusText.textContent = "Conectando...";
+
+      try {
+        const rows = await runGenericExtraction({
+          tenant,
+          userEmail,
+          wsUrl,
+          jwtToken,
+          fetchTenantBots,
+          onlyWithPermission,
+          manualBots
+        });
+
+        const dateStr = new Date().toISOString().slice(0, 10);
+        downloadCsv(rows, `blip_usuarios_${tenant}_${dateStr}.csv`);
+        statusText.textContent = `Pronto! ${rows.length} linha(s) exportada(s).`;
+      } catch (err) {
+        log("[ERRO] " + err.message);
+        statusText.textContent = "Erro — veja o log.";
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
