@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Blip WS — Extrator Genérico por Contrato</title>
+  <title>Blip WS — Extrator Final de Usuários e Permissões</title>
   <style>
     body {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      max-width: 920px;
+      max-width: 960px;
       margin: 28px auto;
       padding: 0 16px;
       background: #0f172a;
@@ -45,10 +45,10 @@
       border-color: #3b82f6;
     }
     textarea.jwt {
-      min-height: 92px;
+      min-height: 88px;
     }
     textarea.bots {
-      min-height: 95px;
+      min-height: 85px;
     }
     .row {
       display: grid;
@@ -127,10 +127,9 @@
   </style>
 </head>
 <body>
-  <h1>Extrator Genérico de Usuários/Contas por Contrato (Blip WS)</h1>
+  <h1>Extrator de Usuários e Permissões por Contrato (Blip WS)</h1>
   <p class="subtitle">
-    Informe o ID do contrato, o token JWT e o e-mail para conectar em <code>wss://&lt;contrato&gt;.ws.blip.ai/</code>,
-    listar os bots e exportar a planilha de usuários.
+    Exporta 1 linha por usuário por bot em <code>wss://&lt;contrato&gt;.ws.blip.ai/</code>, com cada permissão em coluna (<code>read</code>, <code>write</code>, <code>read, write</code> ou <code>no permission</code>).
   </p>
 
   <div class="row">
@@ -166,7 +165,7 @@
   <textarea
     id="manualBotsInput"
     class="bots"
-    placeholder="Um por linha ou separados por vírgula. Ex.:&#10;roteadorrcs1&#10;outrobot@msging.net"
+    placeholder="Um por linha ou separados por vírgula. Ex.:&#10;takeblipcda12&#10;roteadorrcs1@msging.net"
   ></textarea>
   <div class="hint">Se não tiver "@", o sufixo <code>@msging.net</code> é adicionado automaticamente.</div>
 
@@ -236,19 +235,7 @@
       return `"${str.replace(/"/g, '""')}"`;
     }
 
-    function downloadCsv(rows, filename) {
-      const headers = [
-        "tenant",
-        "botShortName",
-        "botIdentity",
-        "fullName",
-        "email",
-        "identity",
-        "culture",
-        "timeZoneName",
-        "source",
-        "photoUri"
-      ];
+    function downloadCsv(rows, headers, filename) {
       const lines = [
         headers.map(csvEscape).join(";"),
         ...rows.map((r) => headers.map((h) => csvEscape(r[h])).join(";"))
@@ -264,7 +251,124 @@
       URL.revokeObjectURL(url);
     }
 
-    function runGenericExtraction({
+    function formatModuleActions(actions) {
+      const list = Array.isArray(actions) ? actions.filter(Boolean) : [];
+      if (list.length === 0) return "no permission";
+      const ordered = [];
+      if (list.includes("read")) ordered.push("read");
+      if (list.includes("write")) ordered.push("write");
+      for (const act of list) {
+        if (!ordered.includes(act)) ordered.push(act);
+      }
+      return ordered.length > 0 ? ordered.join(", ") : "no permission";
+    }
+
+    function buildPivotBotUsers({ tenant, bot, accountsItems, permissionItems, discoveredModules }) {
+      const accountByIdentity = new Map();
+      for (const acc of accountsItems) {
+        if (acc.identity) {
+          accountByIdentity.set(acc.identity, acc);
+        }
+      }
+
+      // userIdentity -> Map(permissionId -> string label)
+      const userModuleMap = new Map();
+      for (const p of permissionItems) {
+        const uId = p.userIdentity;
+        if (!uId) continue;
+        const mod = p.permissionId || "(sem permissionId)";
+        discoveredModules.add(mod);
+
+        if (!userModuleMap.has(uId)) {
+          userModuleMap.set(uId, new Map());
+        }
+        userModuleMap.get(uId).set(mod, formatModuleActions(p.actions));
+      }
+
+      const allUserIdentities = new Set([
+        ...accountByIdentity.keys(),
+        ...userModuleMap.keys()
+      ]);
+
+      const rawUserEntries = [];
+
+      for (const uId of allUserIdentities) {
+        const acc = accountByIdentity.get(uId) || {};
+        const modMap = userModuleMap.get(uId) || new Map();
+
+        let hasRead = false;
+        let hasWrite = false;
+
+        for (const label of modMap.values()) {
+          if (label.includes("read")) hasRead = true;
+          if (label.includes("write")) hasWrite = true;
+        }
+
+        const statusAcesso =
+          hasRead && hasWrite
+            ? "read, write"
+            : hasRead
+              ? "read"
+              : hasWrite
+                ? "write"
+                : "no permission";
+
+        rawUserEntries.push({
+          tenant,
+          botShortName: bot.shortName,
+          botIdentity: bot.identity,
+          fullName: acc.fullName ?? "",
+          email: acc.email ?? "",
+          userIdentity: uId,
+          podeLer: hasRead ? "SIM" : "NAO",
+          podeEscrever: hasWrite ? "SIM" : "NAO",
+          statusAcesso,
+          modMap
+        });
+      }
+
+      return rawUserEntries;
+    }
+
+    function finalizeRowsWithPivotColumns(rawUserEntries, discoveredModules) {
+      const sortedModules = [...discoveredModules].sort((a, b) => a.localeCompare(b));
+      const baseHeaders = [
+        "tenant",
+        "botShortName",
+        "botIdentity",
+        "fullName",
+        "email",
+        "userIdentity",
+        "podeLer",
+        "podeEscrever",
+        "statusAcesso"
+      ];
+      const headers = [...baseHeaders, ...sortedModules];
+
+      const rows = rawUserEntries.map((entry) => {
+        const row = {
+          tenant: entry.tenant,
+          botShortName: entry.botShortName,
+          botIdentity: entry.botIdentity,
+          fullName: entry.fullName,
+          email: entry.email,
+          userIdentity: entry.userIdentity,
+          podeLer: entry.podeLer,
+          podeEscrever: entry.podeEscrever,
+          statusAcesso: entry.statusAcesso
+        };
+
+        for (const mod of sortedModules) {
+          row[mod] = entry.modMap.get(mod) || "no permission";
+        }
+
+        return row;
+      });
+
+      return { rows, headers };
+    }
+
+    function runExtraction({
       tenant,
       userEmail,
       wsUrl,
@@ -281,11 +385,13 @@
         let tenantAppsReqId = null;
         let botQueue = [];
         let botIndex = 0;
-        const pendingUsersById = new Map();
-        const allUserRows = [];
+
+        const pendingByReqId = new Map();
+        const botDataMap = new Map();
+        const discoveredModules = new Set();
+        const allRawUserEntries = [];
         let finished = false;
 
-        // Paginação de applications do contrato (caso total > items.length)
         const pageSize = 100;
         let skip = 0;
         let accumulatedApps = [];
@@ -335,31 +441,74 @@
         function startUsersQueue() {
           botQueue = buildBotQueueFromApps(accumulatedApps);
           log(`[OK] Total de bots na fila: ${botQueue.length}`);
-          requestNextBotUsers();
+          requestNextBot();
         }
 
-        function requestNextBotUsers() {
+        function finalizeBotIfReady(botIdentity) {
+          const entry = botDataMap.get(botIdentity);
+          if (!entry || !entry.accountsDone || !entry.permissionsDone) return;
+
+          botDataMap.delete(botIdentity);
+          const built = buildPivotBotUsers({
+            tenant,
+            bot: entry.bot,
+            accountsItems: entry.accountsItems,
+            permissionItems: entry.permissionItems,
+            discoveredModules
+          });
+          allRawUserEntries.push(...built);
+          log(
+            `   -> ${botIdentity}: ${built.length} usuário(s) consolidado(s)`
+          );
+
+          requestNextBot();
+        }
+
+        function requestNextBot() {
           if (botIndex >= botQueue.length) {
             finished = true;
-            log(`[CONCLUÍDO] ${botQueue.length} bot(s) consultado(s) | ${allUserRows.length} linha(s) de usuário(s).`);
+            log(`[CONCLUÍDO] ${botQueue.length} bot(s) processado(s) | ${allRawUserEntries.length} linha(s) de usuário(s).`);
             ws.close(1000, "done");
-            resolve(allUserRows);
+            resolve(finalizeRowsWithPivotColumns(allRawUserEntries, discoveredModules));
             return;
           }
 
           const bot = botQueue[botIndex++];
-          const reqId = crypto.randomUUID();
-          pendingUsersById.set(reqId, bot);
-
           statusText.textContent = `Bot ${botIndex}/${botQueue.length}: ${bot.identity}`;
-          log(`[${botIndex}/${botQueue.length}] Consultando usuários de ${bot.identity}...`);
+          log(`[${botIndex}/${botQueue.length}] Consultando contas e permissões de ${bot.identity}...`);
+
+          botDataMap.set(bot.identity, {
+            bot,
+            accountsDone: false,
+            permissionsDone: false,
+            accountsItems: [],
+            permissionItems: []
+          });
+
+          const accReqId = crypto.randomUUID();
+          const permReqId = crypto.randomUUID();
+
+          pendingByReqId.set(accReqId, { bot, kind: "accounts" });
+          pendingByReqId.set(permReqId, { bot, kind: "permissions" });
 
           ws.send(
             JSON.stringify({
-              id: reqId,
+              id: accReqId,
               to: "postmaster@portal.blip.ai",
               method: "get",
               uri: `/applications/${encodeURIComponent(bot.identity)}/users/accounts?orderByUserIdentity=true&fetchAll=true`,
+              metadata: {
+                "blip_portal.email": userEmail
+              }
+            })
+          );
+
+          ws.send(
+            JSON.stringify({
+              id: permReqId,
+              to: "postmaster@portal.blip.ai",
+              method: "get",
+              uri: `/applications/${encodeURIComponent(bot.identity)}/permissions?$skip=0&$take=9999`,
               metadata: {
                 "blip_portal.email": userEmail
               }
@@ -455,33 +604,30 @@
             return;
           }
 
-          if (msg.method === "get" && pendingUsersById.has(msg.id)) {
-            const bot = pendingUsersById.get(msg.id);
-            pendingUsersById.delete(msg.id);
+          if (msg.method === "get" && pendingByReqId.has(msg.id)) {
+            const { bot, kind } = pendingByReqId.get(msg.id);
+            pendingByReqId.delete(msg.id);
 
-            if (msg.status === "success" && Array.isArray(msg.resource?.items)) {
-              log(`   -> ${bot.identity}: ${msg.resource.items.length} usuário(s)`);
-              for (const item of msg.resource.items) {
-                allUserRows.push({
-                  tenant,
-                  botShortName: bot.shortName,
-                  botIdentity: bot.identity,
-                  fullName: item.fullName ?? "",
-                  email: item.email ?? "",
-                  identity: item.identity ?? "",
-                  culture: item.culture ?? "",
-                  timeZoneName: item.timeZoneName ?? "",
-                  source: item.source ?? "",
-                  photoUri: item.photoUri ?? ""
-                });
+            const entry = botDataMap.get(bot.identity);
+            if (!entry) return;
+
+            if (kind === "accounts") {
+              entry.accountsDone = true;
+              if (msg.status === "success" && Array.isArray(msg.resource?.items)) {
+                entry.accountsItems = msg.resource.items;
+              } else {
+                log(`   -> [AVISO] Falha em accounts de ${bot.identity}: ${msg.reason?.description || msg.status}`);
               }
-            } else {
-              log(
-                `   -> [AVISO] Falha em ${bot.identity}: ${msg.reason?.description || JSON.stringify(msg.reason || msg)}`
-              );
+            } else if (kind === "permissions") {
+              entry.permissionsDone = true;
+              if (msg.status === "success" && Array.isArray(msg.resource?.items)) {
+                entry.permissionItems = msg.resource.items;
+              } else {
+                log(`   -> [AVISO] Falha em permissions de ${bot.identity}: ${msg.reason?.description || msg.status}`);
+              }
             }
 
-            requestNextBotUsers();
+            finalizeBotIfReady(bot.identity);
             return;
           }
 
@@ -539,7 +685,7 @@
       statusText.textContent = "Conectando...";
 
       try {
-        const rows = await runGenericExtraction({
+        const { rows, headers } = await runExtraction({
           tenant,
           userEmail,
           wsUrl,
@@ -550,8 +696,8 @@
         });
 
         const dateStr = new Date().toISOString().slice(0, 10);
-        downloadCsv(rows, `blip_usuarios_${tenant}_${dateStr}.csv`);
-        statusText.textContent = `Pronto! ${rows.length} linha(s) exportada(s).`;
+        downloadCsv(rows, headers, `blip_usuarios_permissoes_${tenant}_${dateStr}.csv`);
+        statusText.textContent = `Pronto! ${rows.length} linha(s) e ${headers.length} coluna(s) exportada(s).`;
       } catch (err) {
         log("[ERRO] " + err.message);
         statusText.textContent = "Erro — veja o log.";
